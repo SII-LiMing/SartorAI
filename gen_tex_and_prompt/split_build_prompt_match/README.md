@@ -64,7 +64,13 @@ python build_prompts.py \
 1. 输出的 prompt 以 json 格式存储在每个样本的目录下
 2. body_prompt 描述 body 的身高, 胸围, 腰围, 臀围, 臂长和腿长
 3. 样本的 prompt 分为 upper_prompt 和 bottom_prompt 以及总的 sample_prompt. 如果不能拆分上下装就只有一个 whole_prompt 和 sample_prompt(并且二者是一样的)
- 
+
+裙装和上装优先描述能从生成逻辑确定的结构：一体连衣裙、无袖／单袖、抹胸、帽子、分片裙、分层裙、godet 插片、开衩等。领口以实际组件为准；例如 `Turtle` 使用圆弧领口，不沿用被覆盖的 `f_collar`。不确定的领型直接省略，不再估算裙摆对应的人体位置、衣身或袖子长短，也不推断深 V、鼓胀袖型或模拟后的裙装轮廓。
+
+裤装保留用于匹配的 `pants`／`shorts` 粗分类，按生成阶段实际生效的 `rise` 和长度估算；拟合上装会将下装 `rise` 覆盖为 `1`。不再推断高腰、松紧、裤腿轮廓、`biker`／`culottes` 等具体款式或齐膝／及踝等长度。裤口仅在能确认有效长度大于零时描述为 `cuffs`，不根据收口参数推断整条裤子的外观。
+
+修改规则后需要重新生成 `*_prompts.json`。现有的 VLM caption 和 prompt 特征不会自动更新。
+
 ## 4. encode_prompt.py
 `encode_prompt.py` 用于为 garment 的 prompt(区分 upper 和 bottom)提取 clip 特征. 
 

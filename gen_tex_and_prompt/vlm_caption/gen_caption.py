@@ -1,7 +1,4 @@
-#!/usr/bin/env python3
-"""Batch garment caption generation with the OpenAI Python SDK."""
-
-from __future__ import annotations
+"""Batch garment caption generation with the OpenAI SDK."""
 
 import argparse
 import base64
@@ -48,11 +45,6 @@ def parse_args() -> argparse.Namespace:
         type=positive_limit,
         default=None,
         help="最多处理多少个尚无结果的 case；默认处理全部",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="只预览输入和输出文件名，不调用 API",
     )
     parser.add_argument(
         "--skip_exist",
@@ -152,16 +144,12 @@ def log_case_result(
 
 def validate_runtime(
     *,
-    dry_run: bool,
     prompt_file: Path,
     env_file: Path,
 ) -> bool:
     if not is_nonempty_file(prompt_file):
         print(f"错误：找不到 prompt.txt，或者文件内容为空：{prompt_file}")
         return False
-
-    if dry_run:
-        return True
 
     if not is_nonempty_file(env_file):
         print(f"错误：找不到 .env，或者文件内容为空：{env_file}")
@@ -281,31 +269,25 @@ def main() -> int:
         return 1
 
     if not validate_runtime(
-        dry_run=args.dry_run,
         prompt_file=prompt_file,
         env_file=env_file,
     ):
         return 1
 
-    client = None
-    model = DEFAULT_MODEL
-    prompt = ""
-    
-    if not args.dry_run:
-        env = load_env_file(env_file)
-        api_key = env.get("API_KEY") or env.get("OPENAI_API_KEY")
-        base_url = env.get("URL") or env.get("OPENAI_BASE_URL")
-        model = env.get("MODEL") or env.get("OPENAI_MODEL") or DEFAULT_MODEL
-        if not api_key or not base_url:
-            print("错误：.env 必须包含 API_KEY 和 URL。")
-            return 1
-        client = OpenAI(
-            api_key=api_key,
-            base_url=base_url,
-            timeout=REQUEST_TIMEOUT,
-            max_retries=MAX_RETRIES,
-        )
-        prompt = prompt_file.read_text(encoding="utf-8").strip()
+    env = load_env_file(env_file)
+    api_key = env.get("API_KEY") or env.get("OPENAI_API_KEY")
+    base_url = env.get("URL") or env.get("OPENAI_BASE_URL")
+    model = env.get("MODEL") or env.get("OPENAI_MODEL") or DEFAULT_MODEL
+    if not api_key or not base_url:
+        print("错误：.env 必须包含 API_KEY 和 URL。")
+        return 1
+    client = OpenAI(
+        api_key=api_key,
+        base_url=base_url,
+        timeout=REQUEST_TIMEOUT,
+        max_retries=MAX_RETRIES,
+    )
+    prompt = prompt_file.read_text(encoding="utf-8").strip()
 
     cases, invalid_cases = discover_cases(dataset_root)
     if not cases:
@@ -317,119 +299,102 @@ def main() -> int:
     failed = 0
     skipped = 0
 
-    log_file = None
-    if not args.dry_run:
-        log_path = args.log_path.expanduser().resolve()
-        try:
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            log_file = log_path.open("a", encoding="utf-8")
-            timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-            print(
-                f"\n[{timestamp}] 批处理开始\t数据集：{dataset_root}",
-                file=log_file,
-                flush=True,
-            )
-        except OSError as exc:
-            print(f"错误：无法写入日志文件 {log_path}：{exc}", file=sys.stderr)
-            return 1
+    log_path = args.log_path.expanduser().resolve()
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_file = log_path.open("a", encoding="utf-8")
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        print(
+            f"\n[{timestamp}] 批处理开始\t数据集：{dataset_root}",
+            file=log_file,
+            flush=True,
+        )
+    except OSError as exc:
+        print(f"错误：无法写入日志文件 {log_path}：{exc}", file=sys.stderr)
+        return 1
 
     pending_cases = []
     for case_dir, image, rule_prompt_file, output in cases:
         if args.skip_exist and is_nonempty_file(output):
             skipped += 1
-            if log_file is not None:
-                log_case_result(
-                    log_file,
-                    status="跳过",
-                    case_dir=case_dir,
-                    detail=f"已有非空输出：{output}",
-                )
+            log_case_result(
+                log_file,
+                status="跳过",
+                case_dir=case_dir,
+                detail=f"已有非空输出：{output}",
+            )
             continue
 
         if args.limit is not None and attempted >= args.limit:
             break
 
         attempted += 1
-
-        if args.dry_run:
-            continue
-
         pending_cases.append((case_dir, image, rule_prompt_file, output))
 
-    if not args.dry_run:
-        assert client is not None
-        assert log_file is not None
-        progress = tqdm(
-            total=attempted + skipped,
-            initial=skipped,
-            desc="生成 VLM prompts",
-            unit="case",
-            dynamic_ncols=True,
-        )
-        progress.set_postfix(
-            {"ok": succeeded, "fail": failed, "skip": skipped},
-            refresh=True,
-        )
-        if pending_cases:
-            with ThreadPoolExecutor(max_workers=CONCURRENCY) as executor:
-                future_to_case = {
-                    executor.submit(
-                        process_case,
-                        client=client,
-                        model=model,
-                        prompt=prompt,
-                        image=image,
-                        rule_prompt_file=rule_prompt_file,
-                        output=output,
-                    ): (case_dir, output)
-                    for case_dir, image, rule_prompt_file, output in pending_cases
-                }
+    progress = tqdm(
+        total=attempted + skipped,
+        initial=skipped,
+        desc="生成 VLM prompts",
+        unit="case",
+        dynamic_ncols=True,
+    )
+    progress.set_postfix(
+        {"ok": succeeded, "fail": failed, "skip": skipped},
+        refresh=True,
+    )
+    if pending_cases:
+        with ThreadPoolExecutor(max_workers=CONCURRENCY) as executor:
+            future_to_case = {
+                executor.submit(
+                    process_case,
+                    client=client,
+                    model=model,
+                    prompt=prompt,
+                    image=image,
+                    rule_prompt_file=rule_prompt_file,
+                    output=output,
+                ): (case_dir, output)
+                for case_dir, image, rule_prompt_file, output in pending_cases
+            }
 
-                for future in as_completed(future_to_case):
-                    case_dir, output = future_to_case[future]
-                    try:
-                        future.result()
-                        succeeded += 1
-                        log_case_result(
-                            log_file,
-                            status="成功",
-                            case_dir=case_dir,
-                            detail=f"输出：{output}",
-                        )
-                    except Exception as exc:
-                        failed += 1
-                        log_case_result(
-                            log_file,
-                            status="失败",
-                            case_dir=case_dir,
-                            detail=f"{type(exc).__name__}: {exc}",
-                        )
-                    progress.set_postfix(
-                        {"ok": succeeded, "fail": failed, "skip": skipped},
-                        refresh=False,
+            for future in as_completed(future_to_case):
+                case_dir, output = future_to_case[future]
+                try:
+                    future.result()
+                    succeeded += 1
+                    log_case_result(
+                        log_file,
+                        status="成功",
+                        case_dir=case_dir,
+                        detail=f"输出：{output}",
                     )
-                    progress.update(1)
-        progress.close()
+                except Exception as exc:
+                    failed += 1
+                    log_case_result(
+                        log_file,
+                        status="失败",
+                        case_dir=case_dir,
+                        detail=f"{type(exc).__name__}: {exc}",
+                    )
+                progress.set_postfix(
+                    {"ok": succeeded, "fail": failed, "skip": skipped},
+                    refresh=False,
+                )
+                progress.update(1)
+    progress.close()
 
-    if args.dry_run:
-        print(
-            f"预览完成：有效 {len(cases)}，计划处理 {attempted}，"
-            f"已有结果 {skipped}，输入不完整 {invalid_cases}。"
-        )
-    else:
-        elapsed = int(time.monotonic() - start_time)
-        hours, remainder = divmod(elapsed, 3600)
-        minutes, seconds = divmod(remainder, 60)
-        summary = (
-            f"批处理结束：成功 {succeeded}，失败 {failed}，"
-            f"已有结果跳过 {skipped}，输入不完整 {invalid_cases}，"
-            f"总用时 {hours:02d}:{minutes:02d}:{seconds:02d}"
-        )
-        print(summary)
-        assert log_file is not None
-        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        print(f"[{timestamp}] {summary}", file=log_file, flush=True)
-        log_file.close()
+    elapsed = int(time.monotonic() - start_time)
+    hours, remainder = divmod(elapsed, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    summary = (
+        f"批处理结束：成功 {succeeded}，失败 {failed}，"
+        f"已有结果跳过 {skipped}，输入不完整 {invalid_cases}，"
+        f"总用时 {hours:02d}:{minutes:02d}:{seconds:02d}"
+    )
+    print(summary)
+    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{timestamp}] {summary}", file=log_file, flush=True)
+    log_file.close()
     return 0
 
 
